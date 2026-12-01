@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MACS 4.0 - Pendaftaran Lomba MTsN 3 Banyuwangi</title>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700;800;900&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+  <style>
+    body { font-family: 'Poppins', sans-serif; background-color: #f8fafc; overflow-x: hidden; }
+    .fade-in { animation: fadeIn 0.3s ease-in-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    .ba-print-area { font-family: 'Times New Roman', Times, serif; color: #000; background: white; padding: 40px; }
+    .ba-print-area table { border-collapse: collapse; width: 100%; }
+    .ba-print-area th, .ba-print-area td { border: 1px solid black; padding: 6px 10px; text-align: left; }
+    .ba-print-area p, .ba-print-area td, .ba-print-area th { font-size: 12pt; line-height: 1.5; margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // =========================================================================
+    // WAJIB DIISI: TEMPEL URL WEB APP GOOGLE APPS SCRIPT ANDA DI SINI
+    // =========================================================================
+    const GAS_API_URL = "https://script.google.com/macros/s/AKfycbwCv44bGbALOfKwE5Ea4Ptj3ie5viAAYeuafj9cEAuBx-QEPXraVGfoTksDbE43s-y4/exec";
+    // =========================================================================
+
+    // Helper Fetch API ke Google Apps Script dengan Auto-Retry + Jeda Acak (Anti-Bentrok)
+    async function callGasApi(action, payload = {}, options = {}) {
+      const { maxRetries = 4, onRetry = null } = options;
+
+      if (!GAS_API_URL || GAS_API_URL.includes("GANTI_DENGAN_URL_WEB_APP_ANDA")) {
+        throw new Error("URL Google Apps Script belum dipasang di file index.html (variabel GAS_API_URL).");
+      }
+
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          let response;
+          if (action === 'getAppConfig') {
+            response = await fetch(`${GAS_API_URL}?action=getAppConfig&t=${Date.now()}`, {
+              method: 'GET',
+              redirect: 'follow'
+            });
+          } else {
+            // Gunakan text/plain agar tidak memicu CORS preflight (OPTIONS) di GAS
+            response = await fetch(GAS_API_URL, {
+              method: 'POST',
+              redirect: 'follow',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ action, payload })
+            });
+          }
+
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+
+          const resJson = await response.json();
+
+          if (resJson.status === 'busy' && attempt < maxRetries) {
+            const delay = Math.round(2000 * Math.pow(1.5, attempt) + Math.random() * 2000);
+            if (onRetry) onRetry(attempt + 1, maxRetries, delay);
+            await new Promise(r => setTimeout(r, delay));
+            continue;
+          }
+
+          return resJson;
+        } catch (err) {
+          if (attempt < maxRetries) {
+            const delay = Math.round(2000 * Math.pow(1.5, attempt) + Math.random() * 2000);
+            if (onRetry) onRetry(attempt + 1, maxRetries, delay);
+            await new Promise(r => setTimeout(r, delay));
+            continue;
+          }
+          throw err;
+        }
+      }
+    }
+
+    function App() {
+      const [view, setView] = useState('loading');
+      const [categories, setCategories] = useState([]);
+      const [selectedCatObj, setSelectedCatObj] = useState(null);
+      const [waLink, setWaLink] = useState('');
+      const [role, setRole] = useState(null);
+      const [isNavOpen, setIsNavOpen] = useState(false);
+
+      const fetchConfig = async (silent = false) => {
+        if (!silent) setView('loading');
+        try {
+          const res = await callGasApi('getAppConfig');
+          if (res.error) {
+            Swal.fire('Perhatian', res.error, 'warning');
+          } else {
+            setCategories(res.categoriesData || []);
+            setView(prev => (role ? 'dashboard' : 'home'));
+          }
+        } catch (err) {
+          Swal.fire('Gagal Terhubung ke Server', err.message, 'error');
+        }
+      };
+
+      useEffect(() => { fetchConfig(); }, []);
+
+      return (
+        <div className="min-h-screen flex flex-col">
+          {view !== 'dashboard' && (
+            <nav className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm">
+              <div className="max-w-7xl mx-auto px-4 py-3 flex justify-between items-center">
+                <div onClick={() => setView('home')} className="cursor-pointer font-bold text-lg md:text-xl text-blue-900 flex items-center gap-2">
+                  <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white font-black text-sm">M</div>MACS 4.0
+                </div>
+
+                <div className="relative">
+                  <button
+                    onClick={() => setIsNavOpen(!isNavOpen)}
+                    className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-full transition flex items-center justify-center shadow-sm border border-slate-200 focus:outline-none"
+                    aria-label="Menu Navigasi"
+                  >
+                    <svg className={`w-5 h-5 transition-transform duration-300 ${isNavOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                  </button>
+
+                  {isNavOpen && (
+                    <div className="absolute right-0 mt-3 w-48 bg-white border border-slate-100 shadow-2xl rounded-2xl p-2 flex flex-col gap-1 z-50 fade-in">
+                      <button onClick={() => { fetchConfig(); setView('home'); setIsNavOpen(false); }} className="w-full text-left px-4 py-2.5 text-sm font-bold text-slate-700 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition">Beranda</button>
+                      <button onClick={() => { setView('login'); setIsNavOpen(false); }} className="w-full text-left px-4 py-2.5 text-sm font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl transition">Masuk Sistem</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </nav>
+          )}
+
+          <main className={`flex-grow ${view !== 'dashboard' ? 'p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full' : ''} fade-in`}>
+            {view === 'loading' && <LoadingScreen />}
+            {view === 'home' && <HomeView categories={categories} onSelect={(cat) => { setSelectedCatObj(cat); setView('form'); }} />}
+            {view === 'form' && <FormView categoryObj={selectedCatObj} onBack={() => setView('home')} onSuccess={(link) => { setWaLink(link); setView('success'); }} />}
+            {view === 'success' && <SuccessView waLink={waLink} onFinish={() => { fetchConfig(); setView('home'); }} />}
+            {view === 'login' && <LoginView setRole={setRole} setView={setView} />}
+            {view === 'dashboard' && <DashboardLayout role={role} setRole={setRole} setView={setView} categories={categories} reloadData={() => fetchConfig(true)} />}
+          </main>
+
+          {view !== 'dashboard' && (
+            <footer className="text-center py-6 text-slate-400 text-xs">
+              &copy; {new Date().getFullYear()} MTsN 3 Banyuwangi — Portal Pendaftaran MACS 4.0
+            </footer>
+          )}
+        </div>
+      );
+    }
+
+    function LoadingScreen() {
+      return (
+        <div className="flex flex-col items-center justify-center h-[60vh] gap-4">
+          <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+          <p className="text-slate-500 font-medium animate-pulse">Menyiapkan sistem...</p>
+        </div>
+      );
+    }
+
+    function CountdownDisplay({ endInput }) {
+      const [timeLeft, setTimeLeft] = useState('');
+
+      useEffect(() => {
+        if (!endInput) return;
+        const target = new Date(endInput).getTime();
+
+        const updateTimer = () => {
+          const now = new Date().getTime();
+          const diff = target - now;
+
+          if (diff <= 0) {
+            setTimeLeft('Waktu Pendaftaran Habis');
+            return;
+          }
+
+          const d = Math.floor(diff / (1000 * 60 * 60 * 24));
+          const h = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+          const m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+
+          setTimeLeft(`Waktu pendaftaran Tersisa ${d} hari, ${h} jam, ${m} menit`);
+        };
+
+        updateTimer();
+        const interval = setInterval(updateTimer, 60000);
+        return () => clearInterval(interval);
+      }, [endInput]);
+
+      if (!endInput || !timeLeft) return null;
+
+      const formatDateID = (dateString) => {
+        const date = new Date(dateString);
+        const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+        return `${days[date.getDay()]}, ${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()}, Pukul ${String(date.getHours()).padStart(2, '0')}.${String(date.getMinutes()).padStart(2, '0')} WIB`;
+      };
+
+      return (
+        <div className="mt-4 flex flex-col items-center w-full border-t border-slate-100 pt-3">
+          <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-1.5 rounded-md mb-2 text-center leading-relaxed w-full">
+            ⏳ {timeLeft}
+          </span>
+          <span className="text-[10px] font-semibold text-slate-500 text-center leading-tight">
+            Ditutup: <br/><span className="text-slate-700 font-bold">{formatDateID(endInput)}</span>
+          </span>
+        </div>
+      );
+    }
+
+    function HomeView({ categories, onSelect }) {
+      return (
+        <div className="fade-in">
+          <div className="relative bg-gradient-to-br from-slate-900 via-slate-800 to-blue-900 rounded-3xl p-8 md:p-12 text-center shadow-2xl overflow-hidden mb-8">
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,_var(--tw-gradient-stops))] from-white/10 to-transparent"></div>
+            <div className="relative z-10 flex flex-col items-center justify-center">
+              <div className="flex flex-col md:flex-row items-center justify-center gap-4 mb-4">
+                <img src="https://lh3.googleusercontent.com/d/1zsqg6C8CSY8UOoedi_2HOSm6ycuDYKZI" alt="Logo MACS" crossOrigin="anonymous" className="w-20 h-20 md:w-28 md:h-28 object-contain drop-shadow-xl" />
+                <h1 className="text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 to-yellow-500 tracking-tight leading-tight">MACS 4.0</h1>
+              </div>
+              <h2 className="text-sm md:text-lg text-slate-300 font-light max-w-2xl mx-auto mb-4">Matsagawangi Academic, Creative, and Sport Competition.</h2>
+              <span className="inline-block py-2 px-6 rounded-full bg-yellow-400/20 text-yellow-300 font-bold text-sm tracking-widest uppercase border border-yellow-400/30">
+                Jenjang SD/MI Sederajat
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            {categories.map((cat, idx) => (
+              <div
+                key={idx}
+                onClick={() => cat.isOpen ? onSelect(cat) : Swal.fire('Info', `Maaf, ${cat.statusMsg.toLowerCase()}.`, 'info')}
+                className={`group relative p-5 rounded-2xl border-2 flex flex-col items-center text-center transition-all duration-300 ${
+                  cat.isOpen
+                    ? 'border-blue-200 bg-white hover:border-blue-600 hover:-translate-y-1 cursor-pointer shadow-sm'
+                    : 'border-slate-200 bg-slate-50 opacity-75 cursor-not-allowed'
+                }`}
+              >
+                <h3 className={`text-lg font-bold mb-2 ${cat.isOpen ? 'text-slate-800 group-hover:text-blue-600' : 'text-slate-500'}`}>{cat.name}</h3>
+                <div className="flex gap-1 mb-3">
+                  <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-1 rounded-md font-semibold">{cat.type}</span>
+                </div>
+                <span className={`text-[10px] font-bold uppercase tracking-wider px-3 py-1.5 rounded-full w-full ${cat.isOpen ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600'}`}>
+                  {cat.statusMsg}
+                </span>
+
+                {cat.isOpen && cat.endInput && <CountdownDisplay endInput={cat.endInput} />}
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function FormView({ categoryObj, onBack, onSuccess }) {
+      const isGrup = categoryObj.type === 'Beregu';
+      const isAtletik = categoryObj.name.trim().toLowerCase().includes('atletik');
+
+      const [subAtletik, setSubAtletik] = useState('');
+      const [jmlAnggota, setJmlAnggota] = useState(2);
+      const [members, setMembers] = useState(() => isGrup ? [{ nama: '', jk: '', nisn: '' }, { nama: '', jk: '', nisn: '' }] : [{ nama: '', jk: '', nisn: '' }]);
+      const [commonData, setCommonData] = useState({ sekolah: '', wa: '', waPembina: '', pembina: '', nominalTransfer: '' });
+      const [file, setFile] = useState(null);
+      const [isSubmitting, setIsSubmitting] = useState(false);
+
+      useEffect(() => {
+        if (isGrup) {
+          setMembers(prev => {
+            const copy = [...prev];
+            if (jmlAnggota > copy.length) {
+              for (let i = copy.length; i < jmlAnggota; i++) copy.push({ nama: '', jk: '', nisn: '' });
+            } else if (jmlAnggota < copy.length) {
+              copy.length = jmlAnggota;
+            }
+            return copy;
+          });
+        } else {
+          setMembers([{ nama: '', jk: '', nisn: '' }]);
+        }
+      }, [jmlAnggota, isGrup]);
+
+      const handleMemberChange = (index, field, val) => {
+        const newM = [...members];
+        if (field === 'nama') newM[index][field] = val.toUpperCase();
+        else if (field === 'nisn') newM[index][field] = val.replace(/[^0-9]/g, '');
+        else newM[index][field] = val;
+        setMembers(newM);
+      };
+
+      const handleFile = (e) => {
+        const sel = e.target.files[0];
+        if (!sel) return;
+        if (!['image/jpeg', 'image/jpg', 'image/png'].includes(sel.type)) {
+          Swal.fire('Format Salah', 'Harap unggah gambar format JPG atau PNG.', 'error');
+          e.target.value = '';
+          return;
+        }
+        if (sel.size > 1 * 1024 * 1024) {
+          Swal.fire('Ukuran Terlalu Besar', 'Maksimal ukuran file bukti transfer adalah 1MB.', 'error');
+          e.target.value = '';
+          return;
+        }
+        setFile(sel);
+      };
+
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        if (isAtletik && !subAtletik) return Swal.fire('Perhatian', 'Anda wajib memilih Kategori Atletik terlebih dahulu!', 'warning');
+        if (!file) return Swal.fire('Perhatian', 'Bukti transfer wajib diunggah!', 'warning');
+
+        const invalidNisn = members.some(m => m.nisn.length !== 10);
+        if (invalidNisn) return Swal.fire('Perhatian', 'NISN harus tepat 10 Digit Angka!', 'warning');
+
+        Swal.fire({
+          title: 'Mengirim Pendaftaran...',
+          html: 'Mohon tunggu, jangan tutup halaman ini.',
+          allowOutsideClick: false,
+          didOpen: () => Swal.showLoading()
+        });
+        setIsSubmitting(true);
+
+        const reader = new FileReader();
+        reader.onload = async function (e_read) {
+          const payload = {
+            cabang: categoryObj.name,
+            nama: members.map(m => m.nama).join('\n'),
+            jk: members.map(m => m.jk).join(', '),
+            nisn: members.map(m => m.nisn).join('\n'),
+            sekolah: isAtletik && subAtletik ? `${commonData.sekolah} - [Atletik: ${subAtletik}]` : commonData.sekolah,
+            wa: commonData.wa,
+            pembina: commonData.pembina,
+            waPembina: commonData.waPembina,
+            nominal: commonData.nominalTransfer,
+            fileData: e_read.target.result.split(',')[1],
+            fileType: file.type,
+            fileName: `${members[0].nama}_${categoryObj.name.replace(/\s+/g, '')}_${file.name}`
+          };
+
+          try {
+            const res = await callGasApi('submitForm', payload, {
+              maxRetries: 5,
+              onRetry: (attempt, max) => {
+                Swal.update({
+                  title: 'Antrean Pendaftaran Padat...',
+                  html: `Mengamankan data Anda, mencoba ulang otomatis (${attempt}/${max})...`
+                });
+              }
+            });
+
+            setIsSubmitting(false);
+            if (res.status === 'success') {
+              Swal.close();
+              onSuccess(res.waLink);
+            } else {
+              Swal.fire('Gagal!', res.message || 'Pendaftaran tidak dapat diproses.', 'error');
+            }
+          } catch (err) {
+            setIsSubmitting(false);
+            Swal.fire('Koneksi Sibuk', 'Server sedang menerima banyak pendaftar. Silakan klik tombol Kirim sekali lagi (data Anda tidak hilang).', 'warning');
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+
+      return (
+        <div className="max-w-3xl mx-auto fade-in">
+          <button onClick={onBack} className="flex items-center text-sm font-medium text-slate-500 hover:text-slate-800 mb-4">← Kembali</button>
+          <div className="bg-white rounded-3xl shadow-xl border overflow-hidden">
+            <div className="bg-blue-600 p-6 text-center text-white">
+              <h2 className="text-xl font-bold">Formulir Pendaftaran</h2>
+              <h3 className="text-3xl font-black">{categoryObj.name}</h3>
+              <span className="inline-block mt-2 px-3 py-1 bg-white/20 rounded-full text-xs font-semibold">Kategori: {categoryObj.type}</span>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-6 md:p-8 space-y-6">
+              {isAtletik && (
+                <div className="bg-amber-50 border border-amber-200 p-5 rounded-2xl mb-6 shadow-sm">
+                  <label className="block text-sm font-bold text-amber-900 mb-3">Pilih Kategori Atletik <span className="text-red-500">*</span></label>
+                  <select value={subAtletik} onChange={(e) => setSubAtletik(e.target.value)} required className="w-full bg-white border border-amber-300 rounded-xl px-4 py-3 text-amber-900 font-bold outline-none">
+                    <option value="">-- Wajib Pilih Kategori --</option>
+                    <option value="Lari">Lari</option>
+                    <option value="Lompat">Lompat</option>
+                    <option value="Lempar">Lempar</option>
+                    <option value="Tolak">Tolak</option>
+                  </select>
+                </div>
+              )}
+
+              {isGrup && (
+                <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl mb-6">
+                  <label className="block text-sm font-bold text-blue-900 mb-2">Pilih Jumlah Anggota Beregu</label>
+                  <input type="number" min="2" max="15" value={jmlAnggota} onChange={(e) => setJmlAnggota(Math.max(2, Math.min(15, Number(e.target.value) || 2)))} className="w-32 bg-white border rounded-lg px-4 py-2 text-center font-bold" />
+                </div>
+              )}
+
+              <div className="space-y-6 border-b pb-6">
+                {members.map((m, i) => (
+                  <div key={i} className={`rounded-2xl border ${isGrup ? 'p-5 bg-slate-50 border-slate-200' : 'bg-white border-transparent p-0'}`}>
+                    {isGrup && <h4 className="font-bold mb-4 bg-slate-200 inline-block px-3 py-1 rounded-md text-sm">Peserta {i + 1}</h4>}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="md:col-span-2">
+                        <label className="block text-sm font-bold mb-1">Nama Lengkap {isGrup ? i + 1 : ''}</label>
+                        <input type="text" value={m.nama} onChange={(e) => handleMemberChange(i, 'nama', e.target.value)} required placeholder="Sesuai Akta/Rapor" className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5" />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold mb-1">Jenis Kelamin</label>
+                        <select value={m.jk} onChange={(e) => handleMemberChange(i, 'jk', e.target.value)} required className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5">
+                          <option value="">Pilih...</option>
+                          <option value="Laki-laki">Laki-laki</option>
+                          <option value="Perempuan">Perempuan</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold mb-1">NISN (10 Digit)</label>
+                        <input type="text" inputMode="numeric" pattern="[0-9]{10}" maxLength="10" value={m.nisn} onChange={(e) => handleMemberChange(i, 'nisn', e.target.value)} required placeholder="Contoh: 0012345678" className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold mb-2">Asal Sekolah</label>
+                <input type="text" value={commonData.sekolah} onChange={(e) => setCommonData({ ...commonData, sekolah: e.target.value })} required placeholder="Nama SD/MI asal" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3" />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-bold mb-2">{isGrup ? 'No. WA Aktif (Perwakilan)' : 'No. WA Aktif (Peserta)'}</label>
+                  <input type="text" inputMode="numeric" pattern="[0-9]*" value={commonData.wa} onChange={(e) => setCommonData({ ...commonData, wa: e.target.value.replace(/[^0-9]/g, '') })} required placeholder="Contoh: 081234567890" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3" />
+                </div>
+                <div>
+                  <label className="block text-sm font-bold mb-2">No. WA Pendamping</label>
+                  <input type="text" inputMode="numeric" pattern="[0-9]*" value={commonData.waPembina} onChange={(e) => setCommonData({ ...commonData, waPembina: e.target.value.replace(/[^0-9]/g, '') })} required placeholder="Contoh: 081234567890" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3" />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold mb-2">Nama Guru Pendamping</label>
+                <input type="text" value={commonData.pembina} onChange={(e) => setCommonData({ ...commonData, pembina: e.target.value })} required placeholder="Nama guru pembina" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3" />
+              </div>
+
+              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200">
+                <h4 className="text-lg font-bold mb-4">{isGrup ? 'Administrasi (1 Perwakilan)' : 'Administrasi'}</h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div>
+                    <label className="block text-sm font-bold mb-2">Nominal Transfer (Angka)</label>
+                    <input type="number" value={commonData.nominalTransfer} onChange={(e) => setCommonData({ ...commonData, nominalTransfer: e.target.value })} required placeholder="Contoh: 50000" className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold mb-2">Upload Bukti Transfer</label>
+                    <input type="file" onChange={handleFile} accept=".jpg,.jpeg,.png" required className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2 text-sm file:mr-4 file:py-1.5 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold file:bg-blue-100 file:text-blue-700" />
+                    <p className="text-[11px] text-slate-500 mt-1">Maksimal 1MB, format JPG/PNG.</p>
+                  </div>
+                </div>
+              </div>
+
+              <button type="submit" disabled={isSubmitting} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-xl shadow-lg transition disabled:opacity-70">
+                {isSubmitting ? 'Mengirim Data...' : 'Kirim Pendaftaran Sekarang'}
+              </button>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    function SuccessView({ waLink, onFinish }) {
+      return (
+        <div className="max-w-lg mx-auto mt-10 fade-in bg-white p-8 rounded-3xl shadow-xl text-center border border-slate-100">
+          <div className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-6 text-emerald-500">
+            <svg className="w-10 h-10" fill="currentColor" viewBox="0 0 20 20">
+              <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"></path>
+            </svg>
+          </div>
+          <h2 className="text-3xl font-black text-slate-800 mb-2">Pendaftaran Berhasil!</h2>
+          <p className="text-slate-500 text-sm">Data dan bukti transfer Anda telah tersimpan aman di sistem.</p>
+          <div className="bg-blue-50 border border-blue-100 rounded-2xl p-6 mb-8 mt-6 text-left">
+            <h3 className="font-bold text-blue-900 mb-2">Langkah Wajib Selanjutnya:</h3>
+            <p className="text-sm text-blue-800 mb-4">Gabung ke Grup WhatsApp cabang lomba untuk menerima info teknis pelaksanaan.</p>
+            {waLink ? (
+              <a href={waLink} target="_blank" rel="noopener noreferrer" className="block w-full bg-emerald-500 hover:bg-emerald-600 text-white text-center font-bold py-3 rounded-xl shadow-md transition">Gabung Grup WhatsApp</a>
+            ) : (
+              <button disabled className="w-full bg-slate-300 text-slate-500 font-bold py-3 rounded-xl cursor-not-allowed">Link Grup Belum Tersedia</button>
+            )}
+          </div>
+          <button onClick={onFinish} className="text-slate-500 hover:text-slate-800 font-medium">Selesai & Kembali ke Beranda</button>
+        </div>
+      );
+    }
+
+    function LoginView({ setRole, setView }) {
+      const [user, setUser] = useState('admin');
+      const [pass, setPass] = useState('');
+      const [showPass, setShowPass] = useState(false);
+      const [loading, setLoading] = useState(false);
+
+      const handleLogin = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        try {
+          const res = await callGasApi('login', { user, pass }, { maxRetries: 2 });
+          setLoading(false);
+          if (res.status === 'success') {
+            setRole(res.role);
+            setView('dashboard');
+          } else {
+            Swal.fire('Akses Ditolak', res.message || 'Password salah.', 'error');
+          }
+        } catch (err) {
+          setLoading(false);
+          Swal.fire('Error', 'Gagal menghubungi server: ' + err.message, 'error');
+        }
+      };
+
+      return (
+        <div className="max-w-md mx-auto mt-10 md:mt-14 fade-in bg-white p-7 md:p-8 rounded-3xl shadow-xl border border-slate-100">
+          <div className="text-center mb-7">
+            <div className="w-14 h-14 bg-slate-900 text-white rounded-2xl mx-auto mb-4 flex items-center justify-center shadow-lg">
+              <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-slate-800">Login Sistem</h2>
+            <p className="text-slate-500 text-sm mt-1">Pilih user lalu masukkan password.</p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-5">
+            <div>
+              <label htmlFor="loginUser" className="block text-sm font-bold text-slate-700 mb-2">
+                User
+              </label>
+              <div className="relative">
+                <select
+                  id="loginUser"
+                  value={user}
+                  onChange={(e) => setUser(e.target.value)}
+                  className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl pl-4 pr-10 py-3 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition cursor-pointer"
+                >
+                  <option value="admin">Admin</option>
+                  <option value="petugas">Petugas</option>
+                  <option value="korektor">Korektor</option>
+                </select>
+                <div className="pointer-events-none absolute inset-y-0 right-3.5 flex items-center text-slate-500">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="loginPass" className="block text-sm font-bold text-slate-700 mb-2">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="loginPass"
+                  type={showPass ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={pass}
+                  onChange={(e) => setPass(e.target.value)}
+                  placeholder="Masukkan password"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-4 pr-12 py-3 text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass(!showPass)}
+                  aria-label={showPass ? 'Sembunyikan password' : 'Tampilkan password'}
+                  title={showPass ? 'Sembunyikan password' : 'Tampilkan password'}
+                  className="absolute inset-y-0 right-0 px-3.5 flex items-center text-slate-400 hover:text-slate-700 focus:outline-none cursor-pointer transition"
+                >
+                  {showPass ? (
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    </svg>
+                  ) : (
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.29 3.29m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                    </svg>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 rounded-xl shadow-lg transition active:scale-95 disabled:opacity-70"
+            >
+              {loading ? 'Memverifikasi...' : 'Masuk Dashboard'}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
+    function DashboardLayout({ role, setRole, setView, categories, reloadData }) {
+      const [activeMenu, setActiveMenu] = useState('stats');
+      const [isSidebarOpen, setIsSidebarOpen] = useState(() => window.innerWidth >= 768);
+
+      const handleSelectMenu = (menu) => {
+        setActiveMenu(menu);
+        if (window.innerWidth < 768) setIsSidebarOpen(false);
+      };
+
+      return (
+        <div className="flex h-screen w-full bg-slate-50 fade-in fixed inset-0 z-50 overflow-hidden">
+          {/* Backdrop khusus layar HP saat sidebar terbuka */}
+          {isSidebarOpen && (
+            <div onClick={() => setIsSidebarOpen(false)} className="fixed inset-0 bg-slate-900/40 z-30 md:hidden"></div>
+          )}
+
+          <aside className={`fixed md:relative inset-y-0 left-0 bg-slate-900 text-white flex flex-col shadow-2xl flex-shrink-0 z-40 transition-all duration-300 overflow-hidden ${isSidebarOpen ? 'w-64' : 'w-0'}`}>
+            <div className="w-64 flex flex-col h-full">
+              <div className="p-6 border-b border-slate-800">
+                <h2 className="text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-emerald-400">MACS 4.0</h2>
+                <p className="text-xs text-slate-400 mt-1 uppercase tracking-wider">{role}</p>
+              </div>
+              <nav className="flex-grow p-4 space-y-2">
+                <SidebarBtn label="Statistik Pendaftar" active={activeMenu === 'stats'} onClick={() => handleSelectMenu('stats')} icon="📊" />
+                <SidebarBtn label="Data Pendaftar" active={activeMenu === 'data'} onClick={() => handleSelectMenu('data')} icon="📋" />
+                {role !== 'korektor' && <SidebarBtn label="Cetak Berita Acara" active={activeMenu === 'ba'} onClick={() => handleSelectMenu('ba')} icon="🖨️" />}
+                {role === 'admin' && <SidebarBtn label="Pengaturan Sistem" active={activeMenu === 'settings'} onClick={() => handleSelectMenu('settings')} icon="⚙️" />}
+              </nav>
+              <div className="p-4 border-t border-slate-800">
+                <button onClick={() => { setRole(null); setView('home'); }} className="w-full py-2.5 bg-red-500/10 text-red-400 font-bold rounded-lg hover:bg-red-500 hover:text-white transition">Logout</button>
+              </div>
+            </div>
+          </aside>
+
+          <button
+            onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+            className={`fixed top-5 z-50 bg-slate-900 text-white p-2 rounded-r-xl shadow-lg hover:bg-slate-800 transition-transform duration-300 focus:outline-none flex items-center justify-center left-0 ${isSidebarOpen ? 'translate-x-64' : 'translate-x-0'}`}
+            title="Buka/Tutup Menu"
+          >
+            <svg className={`w-5 h-5 transition-transform duration-300 ${!isSidebarOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7"></path>
+            </svg>
+          </button>
+
+          <main className="flex-grow overflow-y-auto p-5 md:p-10 w-full">
+            {activeMenu === 'stats' && <MenuStats />}
+            {activeMenu === 'data' && <MenuData categories={categories} role={role} reloadData={reloadData} />}
+            {activeMenu === 'ba' && role !== 'korektor' && <MenuBeritaAcara categories={categories} />}
+            {activeMenu === 'settings' && role === 'admin' && <MenuSettings categories={categories} reloadData={reloadData} />}
+          </main>
+        </div>
+      );
+    }
+
+    function SidebarBtn({ label, active, onClick, icon }) {
+      return (
+        <button onClick={onClick} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-colors ${active ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}>
+          <span className="text-lg">{icon}</span> {label}
+        </button>
+      );
+    }
+
+    function MenuStats() {
+      const [statsData, setStatsData] = useState([]);
+      const [loading, setLoading] = useState(true);
+
+      const loadStats = async (force = false) => {
+        setLoading(true);
+        try {
+          const res = await callGasApi('getDashboardStats', { force });
+          if (res.status === 'success') setStatsData(res.data || []);
+        } catch (err) {
+          Swal.fire('Error', 'Gagal memuat statistik: ' + err.message, 'error');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      useEffect(() => { loadStats(false); }, []);
+
+      const downloadExcel = async (catName) => {
+        Swal.fire({ title: 'Menyiapkan Excel...', text: 'Mengambil data dari server...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+          const res = await callGasApi('getRegistrants', { category: catName });
+          if (res.status === 'success') {
+            const dataToExport = res.data.map(r => ({
+              "No": r.rowIndex - 1,
+              "Waktu Daftar": r.timestamp,
+              "Nama Lengkap": r.nama,
+              "Jenis Kelamin": r.jk,
+              "NISN": String(r.nisn).replace(/^'/, ''),
+              "Asal Sekolah": r.sekolah,
+              "No. WA": String(r.wa).replace(/^'/, ''),
+              "Nama Pendamping": r.pembina,
+              "WA Pendamping": String(r.waPembina).replace(/^'/, ''),
+              "Nominal Transfer": r.nominal,
+              "Link Bukti": r.fileUrl,
+              "Status Validasi": r.validasi
+            }));
+            const ws = XLSX.utils.json_to_sheet(dataToExport);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Pendaftar");
+            XLSX.writeFile(wb, `Data_Pendaftar_${catName.replace(/\s+/g, '_')}.xlsx`);
+            Swal.close();
+          } else {
+            Swal.fire('Gagal', 'Tidak dapat mengambil data.', 'error');
+          }
+        } catch (err) {
+          Swal.fire('Error', err.message, 'error');
+        }
+      };
+
+      if (loading) {
+        return (
+          <div className="flex flex-col justify-center items-center h-64 gap-4">
+            <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+            <p className="text-slate-500 font-bold">Menghitung Statistik...</p>
+          </div>
+        );
+      }
+
+      const gTotal = statsData.reduce((acc, curr) => acc + curr.count, 0);
+      const totalIndividu = statsData.filter(c => c.type === 'Individu').reduce((acc, curr) => acc + curr.count, 0);
+      const totalBeregu = statsData.filter(c => c.type === 'Beregu').reduce((acc, curr) => acc + curr.count, 0);
+      const gTotalL = statsData.reduce((acc, curr) => acc + curr.countL, 0);
+      const gTotalP = statsData.reduce((acc, curr) => acc + curr.countP, 0);
+
+      return (
+        <div className="fade-in max-w-6xl mx-auto space-y-8 pl-6 md:pl-4">
+          <div className="flex justify-between items-center">
+            <h1 className="text-2xl md:text-3xl font-black text-slate-800">Statistik Pendaftar</h1>
+            <button onClick={() => loadStats(true)} className="bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition">
+              ↻ Muat Ulang
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="bg-gradient-to-br from-blue-600 to-blue-800 p-6 rounded-3xl text-white shadow-xl">
+              <p className="text-blue-200 text-sm font-bold uppercase mb-1">Total Keseluruhan Pendaftar</p>
+              <h2 className="text-4xl font-black">{gTotal} <span className="text-lg font-normal opacity-80">Peserta</span></h2>
+              <p className="text-sm font-semibold opacity-80 mt-1">({totalIndividu} Individu, {totalBeregu} Beregu)</p>
+            </div>
+            <div className="bg-white p-6 rounded-3xl border shadow-sm flex items-center justify-between">
+              <div><p className="text-slate-400 text-xs font-bold uppercase mb-1">Total Laki-laki</p><h2 className="text-4xl font-black text-blue-600">{gTotalL}</h2></div>
+              <div className="text-3xl">👦🏻</div>
+            </div>
+            <div className="bg-white p-6 rounded-3xl border shadow-sm flex items-center justify-between">
+              <div><p className="text-slate-400 text-xs font-bold uppercase mb-1">Total Perempuan</p><h2 className="text-4xl font-black text-pink-500">{gTotalP}</h2></div>
+              <div className="text-3xl">👧🏻</div>
+            </div>
+          </div>
+
+          <h3 className="text-lg font-bold text-slate-800 mt-8 mb-4 border-b pb-2">Rincian per Cabang Lomba</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            {statsData.map((c, i) => (
+              <div key={i} className="bg-white p-5 rounded-2xl border shadow-sm flex flex-col justify-between">
+                <div className="mb-4">
+                  <p className="text-xs font-bold text-slate-500 mb-1">{c.name}</p>
+                  <div className="text-3xl font-black text-slate-800 mb-1">{c.count} <span className="text-xs font-normal text-slate-500">Total pendaftar</span></div>
+                  <div className="text-xs font-semibold bg-slate-100 p-2 rounded-lg mt-2 text-slate-600">
+                    L: {c.countL}, P: {c.countP} <br/><span className="text-blue-600 font-bold">(Total: {c.countL + c.countP})</span>
+                  </div>
+                </div>
+                <button onClick={() => downloadExcel(c.name)} className="w-full bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white py-2 rounded-xl text-xs font-bold text-center transition shadow-sm border border-emerald-100 flex items-center justify-center gap-1">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                  Unduh Excel
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function MenuData({ categories, role, reloadData }) {
+      const [selectedCat, setSelectedCat] = useState(categories[0]?.name || '');
+      const [tableData, setTableData] = useState([]);
+      const [loadingData, setLoadingData] = useState(false);
+      const [editRowData, setEditRowData] = useState(null);
+      const [previewBukti, setPreviewBukti] = useState(null);
+
+      const fetchTable = async () => {
+        if (!selectedCat) return;
+        setLoadingData(true);
+        try {
+          const res = await callGasApi('getRegistrants', { category: selectedCat });
+          setTableData(res.data || []);
+        } catch (err) {
+          Swal.fire('Error', err.message, 'error');
+        } finally {
+          setLoadingData(false);
+        }
+      };
+
+      useEffect(() => { fetchTable(); }, [selectedCat]);
+
+      const handleDelete = (rowIndex) => {
+        Swal.fire({ title: 'Yakin hapus data ini?', icon: 'warning', showCancelButton: true, confirmButtonText: 'Ya, Hapus' }).then(async (res) => {
+          if (res.isConfirmed) {
+            Swal.fire({ title: 'Menghapus...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            try {
+              const r = await callGasApi('deleteRegistrant', { category: selectedCat, rowIndex });
+              Swal.fire('Terhapus', r.message, 'success');
+              fetchTable();
+              reloadData();
+            } catch (err) {
+              Swal.fire('Error', err.message, 'error');
+            }
+          }
+        });
+      };
+
+      const handleSaveEdit = async (e) => {
+        e.preventDefault();
+        Swal.fire({ title: 'Menyimpan...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+          const res = await callGasApi('editRegistrant', { category: selectedCat, rowIndex: editRowData.rowIndex, rowData: editRowData });
+          Swal.fire('Berhasil', res.message, 'success');
+          setEditRowData(null);
+          fetchTable();
+          reloadData();
+        } catch (err) {
+          Swal.fire('Error', err.message, 'error');
+        }
+      };
+
+      const handleToggleValid = async (rowIndex, checked) => {
+        const newStatus = checked ? 'Valid' : 'Belum Valid';
+        setTableData(prev => prev.map(r => r.rowIndex === rowIndex ? { ...r, validasi: newStatus } : r));
+        try {
+          await callGasApi('toggleValidation', { category: selectedCat, rowIndex, status: newStatus });
+        } catch (err) {
+          Swal.fire('Gagal Menyimpan Validasi', err.message, 'error');
+          fetchTable();
+        }
+      };
+
+      const cetakLaporanKorektor = () => {
+        const notCheckedCount = tableData.filter(r => r.validasi !== 'Valid').length;
+        if (notCheckedCount > 0) {
+          Swal.fire({ title: 'Perhatian', text: `Terdapat ${notCheckedCount} data yang belum dicentang valid. Tetap cetak?`, icon: 'warning', showCancelButton: true }).then((res) => {
+            if (res.isConfirmed) proceedPrintKorektor();
+          });
+        } else {
+          proceedPrintKorektor();
+        }
+      };
+
+      const proceedPrintKorektor = () => {
+        const element = document.getElementById('korektor-print-area');
+        const opt = { margin: 10, filename: `Laporan_Koreksi_${selectedCat.replace(/\s+/g, '_')}.pdf`, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' } };
+        html2pdf().set(opt).from(element).save();
+      };
+
+      return (
+        <div className="fade-in max-w-7xl mx-auto flex flex-col h-[85vh] pl-6 md:pl-4">
+          <div className="flex flex-col md:flex-row justify-between md:items-end gap-4 mb-6">
+            <div>
+              <h1 className="text-2xl md:text-3xl font-black">Tabel Pendaftar</h1>
+              {role === 'korektor' && (
+                <button onClick={cetakLaporanKorektor} className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 mt-2 rounded-xl text-sm font-bold shadow-sm flex items-center gap-2 transition">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                  Cetak PDF Korektor
+                </button>
+              )}
+            </div>
+            <select value={selectedCat} onChange={(e) => setSelectedCat(e.target.value)} className="bg-white border rounded-xl px-4 py-2 font-bold shadow-sm outline-none focus:ring-2 focus:ring-blue-500 max-w-xs">
+              {categories.map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
+            </select>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border overflow-hidden flex-grow flex flex-col relative z-10">
+            <div className="overflow-x-auto flex-grow">
+              {loadingData ? (
+                <div className="flex justify-center items-center h-64 text-slate-400 font-medium">Memuat data...</div>
+              ) : (
+                <table className="w-full text-left text-sm whitespace-nowrap">
+                  <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10 shadow-sm">
+                    <tr>
+                      <th className="px-4 py-3">No</th>
+                      <th className="px-4 py-3 min-w-[150px]">Nama Lengkap</th>
+                      <th className="px-4 py-3">NISN</th>
+                      <th className="px-4 py-3">Sekolah</th>
+                      <th className="px-4 py-3">No. WA</th>
+                      <th className="px-4 py-3">Guru Pend.</th>
+                      <th className="px-4 py-3">WA Guru</th>
+                      <th className="px-4 py-3 text-center">Bukti / Validasi</th>
+                      <th className="px-4 py-3 text-center">Aksi Edit/Hapus</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {tableData.length === 0 ? (
+                      <tr><td colSpan="9" className="text-center py-8 text-slate-400">Belum ada pendaftar di cabang ini.</td></tr>
+                    ) : tableData.map((row, i) => (
+                      <tr key={i} className="hover:bg-slate-50">
+                        <td className="px-4 py-3">{i + 1}</td>
+                        <td className="px-4 py-3 font-semibold whitespace-pre-line">{row.nama}</td>
+                        <td className="px-4 py-3 whitespace-pre-line text-xs">{String(row.nisn).replace(/^'/, '')}</td>
+                        <td className="px-4 py-3 text-xs">{row.sekolah}</td>
+                        <td className="px-4 py-3 text-xs">{String(row.wa).replace(/^'/, '')}</td>
+                        <td className="px-4 py-3 text-xs">{row.pembina}</td>
+                        <td className="px-4 py-3 text-xs">{String(row.waPembina).replace(/^'/, '')}</td>
+                        <td className="px-4 py-3 text-center bg-slate-50">
+                          <button
+                            onClick={() => setPreviewBukti({ preview: row.fileUrl.replace(/\/view.*/, '/preview'), raw: row.fileUrl })}
+                            className="text-blue-600 font-bold text-xs bg-blue-100 hover:bg-blue-200 px-3 py-1.5 rounded-lg transition shadow-sm cursor-pointer"
+                          >
+                            Cek Bukti Rp.{row.nominal}
+                          </button>
+                          <div className="mt-2 flex items-center justify-center gap-1">
+                            <input type="checkbox" checked={row.validasi === 'Valid'} onChange={(e) => handleToggleValid(row.rowIndex, e.target.checked)} disabled={role !== 'korektor'} className="w-4 h-4 cursor-pointer" />
+                            <span className={`text-[10px] font-bold ${row.validasi === 'Valid' ? 'text-emerald-600' : 'text-red-500'}`}>{row.validasi}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          {role === 'admin' ? (
+                            <div className="flex gap-2 justify-center">
+                              <button onClick={() => setEditRowData({ ...row })} className="bg-amber-100 hover:bg-amber-200 text-amber-700 px-3 py-1.5 rounded-lg font-bold text-xs transition shadow-sm">Edit</button>
+                              <button onClick={() => handleDelete(row.rowIndex)} className="bg-red-100 hover:bg-red-200 text-red-700 px-3 py-1.5 rounded-lg font-bold text-xs transition shadow-sm">Hapus</button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 text-xs font-semibold bg-slate-100 px-3 py-1.5 rounded-lg">Terkunci</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+
+          {previewBukti && (
+            <div className="fixed inset-0 bg-slate-900/80 z-[100] flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl p-4 w-full max-w-4xl h-[90vh] flex flex-col shadow-2xl fade-in relative">
+                <div className="flex justify-between items-center mb-4 px-2 border-b pb-3 gap-2">
+                  <h3 className="font-bold text-lg text-slate-800">Preview Bukti Transfer</h3>
+                  <div className="flex gap-2">
+                    <a href={previewBukti.raw} target="_blank" rel="noopener noreferrer" className="bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-2 rounded-xl font-bold text-xs transition">Buka Asli ↗</a>
+                    <button onClick={() => setPreviewBukti(null)} className="bg-red-100 text-red-600 hover:bg-red-200 px-4 py-2 rounded-xl font-bold text-sm transition">X Tutup</button>
+                  </div>
+                </div>
+                <iframe src={previewBukti.preview} className="w-full flex-grow rounded-2xl border-none bg-slate-100"></iframe>
+              </div>
+            </div>
+          )}
+
+          {editRowData && role === 'admin' && (
+            <div className="fixed inset-0 bg-slate-900/60 z-[100] flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
+                <h3 className="text-xl font-bold mb-4">Edit Data Peserta</h3>
+                <form onSubmit={handleSaveEdit} className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Nama Lengkap</label>
+                      <textarea rows="3" value={editRowData.nama} onChange={e => setEditRowData({ ...editRowData, nama: e.target.value })} className="w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Jenis Kelamin</label>
+                      <input type="text" value={editRowData.jk} onChange={e => setEditRowData({ ...editRowData, jk: e.target.value })} className="w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">NISN</label>
+                      <textarea rows="2" value={String(editRowData.nisn).replace(/^'/, '')} onChange={e => setEditRowData({ ...editRowData, nisn: e.target.value })} className="w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Asal Sekolah</label>
+                      <input type="text" value={editRowData.sekolah} onChange={e => setEditRowData({ ...editRowData, sekolah: e.target.value })} className="w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Nama Guru Pendamping</label>
+                      <input type="text" value={editRowData.pembina} onChange={e => setEditRowData({ ...editRowData, pembina: e.target.value })} className="w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">No. WA (Peserta/Perwakilan)</label>
+                      <input type="text" value={String(editRowData.wa).replace(/^'/, '')} onChange={e => setEditRowData({ ...editRowData, wa: e.target.value.replace(/[^0-9]/g, '') })} className="w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">No. WA Pendamping</label>
+                      <input type="text" value={String(editRowData.waPembina).replace(/^'/, '')} onChange={e => setEditRowData({ ...editRowData, waPembina: e.target.value.replace(/[^0-9]/g, '') })} className="w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                  </div>
+                  <div className="flex gap-3 justify-end mt-6">
+                    <button type="button" onClick={() => setEditRowData(null)} className="px-5 py-2.5 bg-slate-200 hover:bg-slate-300 rounded-xl text-sm font-bold transition">Batal</button>
+                    <button type="submit" className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold shadow-md transition">Simpan Perubahan</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          <div className="hidden">
+            <div id="korektor-print-area" className="ba-print-area">
+              <h2 style={{ textAlign: 'center', marginBottom: '5px' }}>Laporan Koreksi Administrasi Pendaftaran MACS 4.0</h2>
+              <h3 style={{ textAlign: 'center', margin: '0 0 20px 0' }}>Cabang Lomba: {selectedCat}</h3>
+              <table border="1" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f1f5f9' }}>
+                    <th style={{ padding: '8px', width: '5%', textAlign: 'center' }}>No</th>
+                    <th style={{ padding: '8px', width: '35%' }}>Nama Peserta</th>
+                    <th style={{ padding: '8px', width: '25%' }}>Asal Sekolah</th>
+                    <th style={{ padding: '8px', width: '15%' }}>Nominal Trf</th>
+                    <th style={{ padding: '8px', width: '20%', textAlign: 'center' }}>Status Validasi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableData.map((r, idx) => (
+                    <tr key={idx}>
+                      <td style={{ padding: '8px', textAlign: 'center' }}>{idx + 1}</td>
+                      <td style={{ padding: '8px', whiteSpace: 'pre-line' }}>{r.nama}</td>
+                      <td style={{ padding: '8px' }}>{r.sekolah}</td>
+                      <td style={{ padding: '8px' }}>Rp. {r.nominal}</td>
+                      <td style={{ padding: '8px', textAlign: 'center', fontWeight: 'bold', color: r.validasi === 'Valid' ? 'green' : 'red' }}>{r.validasi}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div style={{ marginTop: '30px', textAlign: 'right', paddingRight: '50px' }}>
+                <p>Korektor Lomba,</p>
+                <br /><br /><br />
+                <p><b>.......................................</b></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function MenuBeritaAcara({ categories }) {
+      const [cat, setCat] = useState(categories[0]?.name || '');
+      const [showPreview, setShowPreview] = useState(false);
+      const [form, setForm] = useState({
+        hari: 'Senin, 24 Agustus 2026', tempat: 'Aula MTsN 3 Banyuwangi', wMulai: '08:00', wSelesai: '12:00',
+        jKetua: '', jAnggota1: '', jAnggota2: '', kPelaksana: '', tglPelaksanaan: '24 Agustus 2026'
+      });
+      const ranks = ['Juara 1', 'Juara 2', 'Juara 3', 'Harapan 1', 'Harapan 2', 'Harapan 3'];
+      const [winners, setWinners] = useState(ranks.map(r => ({ rank: r, nama: '', sekolah: '', ket: '', lain: '' })));
+
+      const updateWinner = (idx, field, val) => { const newW = [...winners]; newW[idx][field] = val; setWinners(newW); };
+
+      const exportPDF = () => {
+        const element = document.getElementById('print-area-wrapper');
+        const opt = { margin: 10, filename: `Berita_Acara_${cat.replace(/\s+/g, '_')}.pdf`, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } };
+        html2pdf().set(opt).from(element).save();
+      };
+
+      const exportWord = () => {
+        const header = "<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>Berita Acara</title></head><body>";
+        const footer = "</body></html>";
+        const html = document.getElementById('print-area-wrapper').innerHTML;
+        const source = 'data:application/vnd.ms-word;charset=utf-8,' + encodeURIComponent(header + html + footer);
+        const a = document.createElement("a");
+        a.href = source; a.download = `Berita_Acara_${cat.replace(/\s+/g, '_')}.doc`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      };
+
+      return (
+        <div className="fade-in max-w-7xl mx-auto space-y-6 pb-20 pl-6 md:pl-4">
+          <div className="flex flex-col md:flex-row justify-between md:items-end gap-4 mb-6">
+            <div><h1 className="text-2xl md:text-3xl font-black text-slate-800">Cetak Berita Acara</h1><p className="text-sm text-slate-500 mt-1">Isi form di bawah untuk membuat Berita Acara pelaksanaan.</p></div>
+            <select value={cat} onChange={(e) => setCat(e.target.value)} className="bg-white border rounded-xl px-4 py-2 font-bold shadow-sm outline-none focus:ring-2 focus:ring-blue-500 max-w-xs">{categories.map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}</select>
+          </div>
+
+          <div className="bg-white p-6 md:p-8 rounded-3xl border shadow-sm">
+            <h3 className="font-bold border-b pb-2 mb-4">Informasi Kegiatan</h3>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+              <div><label className="text-xs font-bold">Hari, Tanggal</label><input type="text" value={form.hari} onChange={e => setForm({ ...form, hari: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+              <div><label className="text-xs font-bold">Tempat</label><input type="text" value={form.tempat} onChange={e => setForm({ ...form, tempat: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+              <div><label className="text-xs font-bold">Waktu Mulai</label><input type="time" value={form.wMulai} onChange={e => setForm({ ...form, wMulai: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+              <div><label className="text-xs font-bold">Waktu Selesai</label><input type="time" value={form.wSelesai} onChange={e => setForm({ ...form, wSelesai: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+            </div>
+
+            <h3 className="font-bold border-b pb-2 mb-4 mt-6">Susunan Dewan Juri</h3>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
+              <div><label className="text-xs font-bold">Ketua Juri</label><input type="text" value={form.jKetua} onChange={e => setForm({ ...form, jKetua: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+              <div><label className="text-xs font-bold">Anggota 1</label><input type="text" value={form.jAnggota1} onChange={e => setForm({ ...form, jAnggota1: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+              <div><label className="text-xs font-bold">Anggota 2</label><input type="text" value={form.jAnggota2} onChange={e => setForm({ ...form, jAnggota2: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+              <div><label className="text-xs font-bold">Ketua Pelaksana</label><input type="text" value={form.kPelaksana} onChange={e => setForm({ ...form, kPelaksana: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+              <div className="md:col-span-2"><label className="text-xs font-bold">Tanggal TTD (ex: 24 Agustus 2026)</label><input type="text" value={form.tglPelaksanaan} onChange={e => setForm({ ...form, tglPelaksanaan: e.target.value })} className="w-full border rounded p-2 text-sm" /></div>
+            </div>
+
+            <h3 className="font-bold border-b pb-2 mb-4 mt-6">Data Pemenang</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {winners.map((w, i) => (
+                <div key={i} className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <p className="text-sm font-bold text-blue-600 mb-3">{w.rank}</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <input type="text" placeholder="Nama Peserta" value={w.nama} onChange={e => updateWinner(i, 'nama', e.target.value)} className="border rounded-lg p-2 text-sm" />
+                    <input type="text" placeholder="Asal SD/MI" value={w.sekolah} onChange={e => updateWinner(i, 'sekolah', e.target.value)} className="border rounded-lg p-2 text-sm" />
+                    <input type="text" placeholder="Keterangan" value={w.ket} onChange={e => updateWinner(i, 'ket', e.target.value)} className="border rounded-lg p-2 text-sm" />
+                    <input type="text" placeholder="Lain-lain" value={w.lain} onChange={e => updateWinner(i, 'lain', e.target.value)} className="border rounded-lg p-2 text-sm" />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button onClick={() => setShowPreview(true)} className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-4 rounded-xl mt-8 text-lg shadow-lg transition flex items-center justify-center gap-2">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+              Preview Dokumen Berita Acara
+            </button>
+          </div>
+
+          {showPreview && (
+            <div className="fixed inset-0 bg-slate-900/80 z-[100] flex items-center justify-center p-4">
+              <div className="bg-slate-200 rounded-3xl w-full max-w-5xl h-[95vh] flex flex-col shadow-2xl relative fade-in">
+                <div className="bg-white px-6 py-4 rounded-t-3xl border-b border-slate-200 flex flex-col md:flex-row gap-4 justify-between items-center shadow-sm">
+                  <h3 className="font-bold text-lg text-slate-800">Preview Berita Acara</h3>
+                  <div className="flex flex-wrap gap-2 justify-center">
+                    <button onClick={exportWord} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl font-bold text-sm shadow transition">Unduh Word (.doc)</button>
+                    <button onClick={exportPDF} className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl font-bold text-sm shadow transition">Unduh PDF</button>
+                    <button onClick={() => setShowPreview(false)} className="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-xl font-bold text-sm transition">X Tutup Preview</button>
+                  </div>
+                </div>
+
+                <div className="overflow-auto flex-grow flex justify-center py-8">
+                  <div className="bg-white shadow-2xl" style={{ width: '210mm', minHeight: '297mm', transform: 'scale(0.85)', transformOrigin: 'top center', marginBottom: '-40mm' }}>
+                    <div id="print-area-wrapper" className="ba-print-area">
+                      <table style={{ width: '100%', border: 'none', marginBottom: '10px' }}>
+                        <tbody>
+                          <tr>
+                            <td style={{ width: '15%', border: 'none', textAlign: 'center', verticalAlign: 'middle', padding: '0' }}>
+                              <img src="https://lh3.googleusercontent.com/d/1zsqg6C8CSY8UOoedi_2HOSm6ycuDYKZI" alt="Logo Sekolah" style={{ width: '85px', height: 'auto' }} crossOrigin="anonymous" />
+                            </td>
+                            <td style={{ width: '85%', border: 'none', textAlign: 'center', verticalAlign: 'middle', padding: '0', paddingRight: '10%' }}>
+                              <h3 style={{ margin: '0', fontSize: '13.5pt', fontWeight: 'bold' }}>Panitia Matsagawangi Academic, Creative, and Sport Competition</h3>
+                              <h3 style={{ margin: '0', fontSize: '14pt', fontWeight: 'bold' }}>(MACS 4.0)</h3>
+                              <h3 style={{ margin: '0', fontSize: '14pt', fontWeight: 'bold' }}>MTsN 3 Banyuwangi</h3>
+                              <p style={{ margin: '5px 0 0 0', fontSize: '11pt', whiteSpace: 'nowrap' }}>Jalan Raya No. 171, Desa Kebaman, Kecamatan Srono, Kabupaten Banyuwangi.</p>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+
+                      <hr style={{ borderTop: '3px solid black', marginBottom: '2px' }} />
+                      <hr style={{ borderTop: '1px solid black', marginBottom: '20px' }} />
+
+                      <div style={{ textAlign: 'center', marginBottom: '20px' }}>
+                        <h3 style={{ margin: '0', fontSize: '13.5pt', fontWeight: 'bold', textDecoration: 'underline' }}>Berita Acara Matsagawangi Academic, Creative, and Sport Competition (MACS 4.0)</h3>
+                        <h3 style={{ margin: '0', fontSize: '13.5pt', fontWeight: 'bold' }}>MTsN 3 Banyuwangi</h3>
+                        <h3 style={{ margin: '0', fontSize: '13.5pt', fontWeight: 'bold' }}>Tahun 2026</h3>
+                        <h3 style={{ margin: '10px 0 0 0', fontSize: '13.5pt', fontWeight: 'bold' }}>Cabang {cat}</h3>
+                      </div>
+
+                      <p style={{ textAlign: 'justify', textIndent: '30px', marginBottom: '10px' }}>
+                        Bahwa pada hari ini {form.hari || '...........'} telah diselenggarakan Penjurian perlombaan {cat} tingkat SD/MI sederajat se-Kabupaten Banyuwangi.
+                      </p>
+                      <p style={{ textAlign: 'justify', marginBottom: '10px' }}>
+                        Bertempat di {form.tempat || '...........'} mulai dari pukul {form.wMulai || '...'} s.d. pukul {form.wSelesai || '...'}.
+                      </p>
+                      <p style={{ marginBottom: '5px' }}>Dengan Wasit:</p>
+                      <table style={{ border: 'none', width: '100%', marginBottom: '10px' }}>
+                        <tbody>
+                          <tr><td style={{ border: 'none', width: '5%', padding: '2px' }}>1.</td><td style={{ border: 'none', width: '25%', padding: '2px' }}>Ketua</td><td style={{ border: 'none', padding: '2px' }}>: {form.jKetua || '.........................'}</td></tr>
+                          <tr><td style={{ border: 'none', padding: '2px' }}>2.</td><td style={{ border: 'none', padding: '2px' }}>Anggota 1</td><td style={{ border: 'none', padding: '2px' }}>: {form.jAnggota1 || '.........................'}</td></tr>
+                          <tr><td style={{ border: 'none', padding: '2px' }}>3.</td><td style={{ border: 'none', padding: '2px' }}>Anggota 2</td><td style={{ border: 'none', padding: '2px' }}>: {form.jAnggota2 || '.........................'}</td></tr>
+                        </tbody>
+                      </table>
+
+                      <p style={{ marginBottom: '10px' }}>Dengan ini memutuskan:</p>
+                      <table border="1" style={{ borderCollapse: 'collapse', width: '100%', marginBottom: '20px' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ padding: '5px', textAlign: 'center' }}>Peringkat</th>
+                            <th style={{ padding: '5px', textAlign: 'center' }}>Nama Peserta</th>
+                            <th style={{ padding: '5px', textAlign: 'center' }}>Asal SD/MI</th>
+                            <th style={{ padding: '5px', textAlign: 'center' }}>Keterangan</th>
+                            <th style={{ padding: '5px', textAlign: 'center' }}>Lain-lain</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {winners.map((w, i) => (
+                            <tr key={i}>
+                              <td style={{ padding: '5px', textAlign: 'center' }}>{w.rank}</td>
+                              <td style={{ padding: '5px' }}>{w.nama || ' '}</td>
+                              <td style={{ padding: '5px' }}>{w.sekolah || ' '}</td>
+                              <td style={{ padding: '5px' }}>{w.ket || ' '}</td>
+                              <td style={{ padding: '5px' }}>{w.lain || ' '}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+
+                      <p style={{ textAlign: 'justify', marginBottom: '10px' }}>
+                        Demikian berita acara penilaian perlombaan {cat} dibuat. Keputusan Juri tidak dapat diganggu gugat.
+                      </p>
+
+                      <table style={{ border: 'none', width: '100%', marginTop: '30px' }}>
+                        <tbody>
+                          <tr>
+                            <td style={{ border: 'none', width: '55%' }}></td>
+                            <td style={{ border: 'none', textAlign: 'center' }}>
+                              Banyuwangi, {form.tglPelaksanaan || '.........................'}<br />Dewan Juri,
+                            </td>
+                          </tr>
+                          <tr><td colSpan="2" style={{ border: 'none', height: '10px' }}></td></tr>
+                          <tr>
+                            <td style={{ border: 'none' }}></td>
+                            <td style={{ border: 'none' }}>
+                              1. ..................................... (Ketua)<br /><br />
+                              2. ..................................... (Anggota 1)<br /><br />
+                              3. ..................................... (Anggota 2)
+                            </td>
+                          </tr>
+                          <tr>
+                            <td colSpan="2" style={{ border: 'none', textAlign: 'center', paddingTop: '40px' }}>
+                              Mengetahui,<br />Ketua Pelaksana<br /><br /><br /><br />
+                              <b><u>{form.kPelaksana || '.........................................'}</u></b>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function MenuSettings({ categories, reloadData }) {
+      const [settingsData, setSettingsData] = useState({});
+      const [newCat, setNewCat] = useState('');
+      const [delCat, setDelCat] = useState('');
+
+      useEffect(() => {
+        let init = {};
+        categories.forEach(c => { init[c.name] = { start: c.startInput, end: c.endInput, link: c.link, type: c.type }; });
+        setSettingsData(init);
+      }, [categories]);
+
+      const handleSave = async () => {
+        Swal.fire({ title: 'Menyimpan...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+          const res = await callGasApi('saveSettings', { setupData: settingsData });
+          Swal.fire('Berhasil', res.message, 'success');
+          reloadData();
+        } catch (err) {
+          Swal.fire('Error', err.message, 'error');
+        }
+      };
+
+      const addCategory = async () => {
+        if (!newCat.trim()) return Swal.fire('Perhatian', 'Nama cabang lomba tidak boleh kosong.', 'warning');
+        Swal.fire({ title: 'Menambahkan...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+          const res = await callGasApi('addCategory', { newCat });
+          if (res.status === 'success') {
+            Swal.fire('Berhasil', res.message, 'success');
+            setNewCat('');
+            reloadData();
+          } else {
+            Swal.fire('Gagal', res.message, 'error');
+          }
+        } catch (err) {
+          Swal.fire('Error', err.message, 'error');
+        }
+      };
+
+      const deleteCategory = () => {
+        if (!delCat) return Swal.fire('Perhatian', 'Pilih cabang lomba yang akan dihapus.', 'warning');
+        Swal.fire({ title: 'Yakin hapus permanen?', text: 'Semua data peserta pada cabang ini akan ikut terhapus!', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', confirmButtonText: 'Ya, Hapus!' }).then(async (res) => {
+          if (res.isConfirmed) {
+            Swal.fire({ title: 'Menghapus...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            try {
+              const r = await callGasApi('deleteCategory', { category: delCat });
+              Swal.fire('Terhapus', r.message, 'success');
+              setDelCat('');
+              reloadData();
+            } catch (err) {
+              Swal.fire('Error', err.message, 'error');
+            }
+          }
+        });
+      };
+
+      return (
+        <div className="fade-in max-w-6xl mx-auto space-y-8 pb-10 pl-6 md:pl-4">
+          <h1 className="text-2xl md:text-3xl font-black text-slate-800">Pengaturan Sistem</h1>
+
+          <div className="bg-white rounded-3xl border shadow-sm overflow-hidden">
+            <div className="p-6 bg-slate-50 border-b flex flex-col sm:flex-row gap-3 justify-between sm:items-center">
+              <h3 className="font-bold">Jadwal, Link WA & Tipe Lomba</h3>
+              <button onClick={handleSave} className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-sm transition">Simpan Perubahan</button>
+            </div>
+            <div className="overflow-x-auto p-4">
+              <table className="w-full text-sm text-left whitespace-nowrap">
+                <thead>
+                  <tr className="text-slate-500">
+                    <th className="p-2">Cabang</th>
+                    <th className="p-2">Tipe Lomba</th>
+                    <th className="p-2">Link WA</th>
+                    <th className="p-2">Buka - Tutup</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categories.map((c, i) => (
+                    <tr key={i} className="border-t">
+                      <td className="p-2 font-bold">{c.name}</td>
+                      <td className="p-2">
+                        <select value={settingsData[c.name]?.type || 'Individu'} onChange={(e) => setSettingsData(prev => ({ ...prev, [c.name]: { ...prev[c.name], type: e.target.value } }))} className="border rounded-lg px-2 py-1.5 outline-none">
+                          <option value="Individu">Individu</option>
+                          <option value="Beregu">Beregu</option>
+                        </select>
+                      </td>
+                      <td className="p-2">
+                        <input type="url" value={settingsData[c.name]?.link || ''} onChange={(e) => setSettingsData(prev => ({ ...prev, [c.name]: { ...prev[c.name], link: e.target.value } }))} placeholder="https://chat.whatsapp.com/..." className="border rounded-lg px-2 py-1.5 w-full min-w-[200px]" />
+                      </td>
+                      <td className="p-2 space-x-2">
+                        <input type="datetime-local" value={settingsData[c.name]?.start || ''} onChange={(e) => setSettingsData(prev => ({ ...prev, [c.name]: { ...prev[c.name], start: e.target.value } }))} className="border rounded-lg px-2 py-1.5" />
+                        <input type="datetime-local" value={settingsData[c.name]?.end || ''} onChange={(e) => setSettingsData(prev => ({ ...prev, [c.name]: { ...prev[c.name], end: e.target.value } }))} className="border rounded-lg px-2 py-1.5" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-white p-6 rounded-3xl border shadow-sm">
+              <h4 className="font-bold mb-4">Tambah Cabang Lomba Baru</h4>
+              <input type="text" value={newCat} onChange={(e) => setNewCat(e.target.value)} placeholder="Nama Cabang..." className="w-full border rounded-xl px-4 py-3 mb-4" />
+              <button onClick={addCategory} className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl transition">Tambahkan Data</button>
+            </div>
+            <div className="bg-white p-6 rounded-3xl border border-red-200 shadow-sm">
+              <h4 className="font-bold text-red-600 mb-4">Hapus Cabang Lomba</h4>
+              <select value={delCat} onChange={(e) => setDelCat(e.target.value)} className="w-full border border-red-200 rounded-xl px-4 py-3 mb-4">
+                <option value="">-- Pilih Cabang --</option>
+                {categories.map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
+              </select>
+              <button onClick={deleteCategory} className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl transition">Hapus Permanen</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
